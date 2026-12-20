@@ -1,0 +1,379 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>3D order book · Signal &amp; Delay</title>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<meta name="description" content="A rotatable 3D surface of a Polymarket five-minute Bitcoin Up/Down order book: time runs left to right, price runs front to back and the height of each point is the resting quantity at that price. Bids are teal, asks orange, with the Bitcoin price drawn on the back wall. A liquidity landscape or order book heatmap in three dimensions, with a time cursor, view presets and log or linear height.">
+<style>
+:root{color-scheme:dark;--bg:#171719;--panel:#1b1b1d;--ink:#efeff0;--mute:#b3b3b9;--line:#353538;--bid:#76c4b2;--ask:#d78356;--btc:#92b4d6}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Helvetica Neue",Arial,sans-serif;overflow-x:clip}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+button,select,input{font:inherit;color:inherit}
+</style>
+</head>
+<body>
+<style>
+#back{display:inline-block;color:var(--bid);text-decoration:none;font-size:14px;padding:7px 0;margin-bottom:5px}
+#back:hover{text-decoration:underline}
+:focus-visible{outline:2px solid var(--bid);outline-offset:2px}
+header{max-width:1240px;margin:0 auto;padding:20px 16px 8px}
+h1{font-weight:350;font-size:clamp(26px,3.2vw,40px);line-height:1.08;margin:0 0 6px}
+header p{margin:0;color:var(--mute);max-width:70ch}
+.bar{max-width:1240px;margin:0 auto;padding:10px 16px;display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center}
+.seg{display:flex;flex-wrap:wrap;gap:4px;background:var(--panel);border:1px solid var(--line);border-radius:4px;padding:2px}
+.seg button{border:0;background:none;border-radius:2px;padding:6px 10px;min-height:34px;cursor:pointer;color:var(--mute)}
+.seg button[aria-pressed=true]{background:#353537;color:var(--ink)}
+.seg button:focus-visible,input:focus-visible{outline:2px solid var(--bid);outline-offset:2px}
+#stage{position:relative;height:clamp(385px,60vh,655px);background:var(--panel);border-block:1px solid var(--line)}
+#stage canvas{display:block;width:100%;height:100%;touch-action:none;cursor:grab;outline-offset:-3px}#stage canvas:active{cursor:grabbing}
+#load{position:absolute;inset:0;display:grid;place-items:center;color:var(--mute)}
+.key{position:absolute;left:16px;top:12px;display:flex;flex-wrap:wrap;gap:6px 14px;font-size:13px;color:var(--mute);pointer-events:none}
+.key i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:6px;vertical-align:-1px}
+.hint{position:absolute;right:16px;bottom:10px;font-size:13px;color:var(--mute);pointer-events:none}
+</style>
+<header>
+<a id="back" href="index.html#replay">← Replay · Signal &amp; Delay</a>
+<h1>Order book · 3D</h1>
+<p id="note">Time runs left to right, price runs front to back, and height is the resting quantity at each 1¢ level. Drag to rotate, scroll or pinch to zoom.</p>
+</header>
+<div class="bar">
+<div class="seg" role="group" id="mk" aria-label="Contract"></div>
+<div class="seg" role="group" id="sc" aria-label="Height scale"><button data-v="log" aria-pressed="true">Log height</button><button data-v="lin" aria-pressed="false">Linear height</button></div>
+<div class="seg" role="group" id="vw" aria-label="View"><button data-v="persp" aria-pressed="true">3D</button><button data-v="top" aria-pressed="false">Top (heatmap)</button><button data-v="side" aria-pressed="false">Side</button><button data-v="front" aria-pressed="false">Front</button></div>
+</div>
+<div id="stage"><div id="load" role="status">Loading the order book…</div>
+<div class="key"><span><i style="background:var(--bid)"></i>Bids</span><span><i style="background:var(--ask)"></i>Asks</span><span><i style="background:#fff"></i>Midpoint</span><span><i style="background:var(--btc)"></i>BTC/USDT, back wall</span><span><i style="background:#ff4d6d"></i>Shock</span></div>
+<div class="hint" id="hint">Drag or use arrow keys to rotate · Pinch, scroll or use + / − to zoom</div>
+</div>
+<style>
+.cur{max-width:1240px;margin:0 auto;padding:14px 16px 6px;display:grid;gap:10px}
+.cur label{display:flex;justify-content:space-between;gap:12px;color:var(--mute);font-size:14px}
+input[type=range]{width:100%;accent-color:var(--bid);height:32px}
+.read{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,235px),1fr));gap:10px}
+.read div{background:transparent;border-top:1px solid var(--line);padding:10px 12px}
+.read small{display:block;color:var(--mute);font-size:13px}
+.read b{font-weight:350;font-size:clamp(18px,2vw,23px);font-variant-numeric:tabular-nums}
+.ladder{display:grid;grid-template-columns:repeat(10,minmax(0,1fr));gap:3px;align-items:end;height:70px}
+.ladder span{border-radius:2px 2px 0 0}
+.lad{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px}
+.lad h3{margin:0 0 4px;font-size:13px;font-weight:400;color:var(--mute)}
+footer{max-width:1240px;margin:0 auto;padding:16px 16px 32px;color:var(--mute);font-size:14px}
+footer p{margin:6px 0;max-width:80ch}
+@media(max-width:620px){
+  .read{grid-template-columns:1fr 1fr}.read div{padding:8px 0}.read b{overflow-wrap:anywhere}
+  .seg{flex:1 1 100%}.seg button{flex:1 1 auto;padding:6px 7px;font-size:14px}
+  .hint{left:16px;font-size:12px;text-align:center}.key{right:16px;gap:4px 10px}
+  #stage{height:clamp(360px,97vw,460px)}
+}
+</style>
+<section class="cur">
+<label for="t"><span>Time cursor</span><span id="tl">—</span></label>
+<input id="t" type="range" min="0" max="1200" step="1" value="0">
+<div class="read">
+<div><small>Up bid / ask</small><b id="rba">—</b></div>
+<div><small>Midpoint</small><b id="rmid">—</b></div>
+<div><small>BTC/USDT</small><b id="rbtc">—</b></div>
+<div><small>Shares within 10¢, bid / ask</small><b id="rsum">—</b></div>
+</div>
+<div class="lad">
+<div><h3>Bid depth, best → 10¢ away</h3><div class="ladder" id="lb"></div></div>
+<div><h3>Ask depth, best → 10¢ away</h3><div class="ladder" id="la"></div></div>
+</div>
+</section>
+<footer>
+<details><summary>3D method and data</summary><p>Each 250 ms frame of the replay forms one row of the surface. At every price from 0¢ to 100¢ the height is the displayed quantity in the 1¢ band at that distance from the best bid (teal) or best ask (orange), with ten separate bands per side. Log height uses log(1 + shares); both scales are capped at the 99.5th percentile of the contract so one huge order does not flatten the rest. Where the tick was 0.1¢, best prices are rounded to the nearest cent.</p>
+<p>The four August 20, 2026 contracts use the same PMData order books and Binance aggregate trades as Replay. Blank depth outside the ten bands means the quantity is unknown.</p></details>
+</footer>
+<script src="evidence.js?v=70ca856f5624"></script>
+<script src="vendor/three.min.js?v=9274bbcec8d9"></script>
+<script src="vendor/OrbitControls.js?v=02bb4ade710f"></script>
+<script>
+"use strict";
+const M=window.EVIDENCE?.depth?.markets;
+const $=id=>document.getElementById(id);
+const stage=$('stage'),load=$('load');
+const [market,display]=location.hash.slice(1).split('/');
+const mode=['depth','heat','event'].includes(display)?display:'depth';
+let mi=market!==''&&Number.isInteger(+market)&&M?.[+market]?+market:1;
+let scale='log',G;
+const W=30,D=20,H=6,NP=101;
+
+const X=t=>-W/2+W*t/300000;                // time ms -> x
+const Z=p=>D/2-D*p/100;                    // price cents -> z (0 near, 100 far)
+const cBid=[[0.05,0.16,0.15],[0.25,0.84,0.69]],cAsk=[[0.20,0.08,0.04],[1.0,0.54,0.24]],cFloor=[0.09,0.09,0.12];
+const mix=(c,t)=>c[0].map((v,k)=>v+(c[1][k]-v)*t);
+
+function grid(m){
+  const fr=m.frames,n=fr.length,q=new Float32Array(n*NP),side=new Int8Array(n*NP);
+  for(let i=0;i<n;i++){
+    const [,b,a,,bd,ad]=fr[i];
+    if(b!=null&&bd)for(let j=0;j<10;j++){const p=Math.round(b)-j;if(p>=0&&p<NP){q[i*NP+p]=bd[j]||0;side[i*NP+p]=1}}
+    if(a!=null&&ad)for(let j=0;j<10;j++){const p=Math.round(a)+j;if(p>=0&&p<NP&&(ad[j]||0)>=q[i*NP+p]){q[i*NP+p]=ad[j]||0;side[i*NP+p]=2}}
+  }
+  const s=Array.from(q).filter(v=>v>0).sort((x,y)=>x-y);
+  return {n,q,side,cap:s[Math.floor(s.length*0.995)]||1};
+}
+function hgt(v,cap){if(v<=0)return 0;return scale==='log'?H*Math.min(1,Math.log1p(v)/Math.log1p(cap)):H*Math.min(1,v/cap)}
+
+// A WebGL context may be disabled even when the browser supports canvas.
+function makeWebGL(){
+  if(!window.THREE?.OrbitControls)return null;
+  const canvas=document.createElement('canvas');
+  const context=canvas.getContext('webgl2',{antialias:true})||canvas.getContext('webgl',{antialias:true});
+  if(!context||(!context.createVertexArray&&!context.getExtension('OES_element_index_uint')))return null;
+  const renderer=new THREE.WebGLRenderer({canvas,context,antialias:true});
+  renderer.setClearColor(0x1b1b1d);
+  renderer.setPixelRatio(Math.min(2,devicePixelRatio||1));
+  const scene=new THREE.Scene(),cam=new THREE.PerspectiveCamera(40,1,0.1,500);
+  const ctl=new THREE.OrbitControls(cam,canvas);
+  ctl.minDistance=9;ctl.maxDistance=160;
+  const render=()=>renderer.render(scene,cam);
+  ctl.addEventListener('change',render);
+  scene.add(new THREE.AmbientLight(0xffffff,0.55));
+  const sun=new THREE.DirectionalLight(0xffffff,0.75);sun.position.set(-10,20,15);scene.add(sun);
+  let mesh,lines=[],cursor,labels=[];
+
+  function label(text,x,y,z,size=0.9,color='#b4b3c0'){
+    const c=document.createElement('canvas'),g=c.getContext('2d');c.width=256;c.height=64;
+    g.font='500 36px Arial, sans-serif';g.fillStyle=color;g.textAlign='center';g.textBaseline='middle';g.fillText(text,128,32);
+    const sp=new THREE.Sprite(new THREE.SpriteMaterial({map:new THREE.CanvasTexture(c),transparent:true,depthWrite:false}));
+    sp.position.set(x,y,z);sp.scale.set(size*4,size,1);scene.add(sp);labels.push(sp);
+  }
+  function line(pts,color,opa=1){
+    const g=new THREE.BufferGeometry().setFromPoints(pts.map(p=>new THREE.Vector3(...p)));
+    const l=new THREE.Line(g,new THREE.LineBasicMaterial({color,transparent:opa<1,opacity:opa}));scene.add(l);lines.push(l);return l;
+  }
+  function clear(){
+    if(mesh){scene.remove(mesh);mesh.geometry.dispose();mesh.material.dispose();}
+    for(const o of [...lines,...labels]){scene.remove(o);o.geometry?.dispose?.();o.material.map?.dispose();o.material.dispose()}
+    lines=[];labels=[];
+  }
+
+  function build(m){
+    clear();const {n,q,side,cap}=G;const fr=m.frames;
+    const pos=new Float32Array(n*NP*3),col=new Float32Array(n*NP*3);
+    for(let i=0;i<n;i++)for(let p=0;p<NP;p++){
+      const k=i*NP+p,v=q[k],h=hgt(v,cap),t=h/H;
+      pos.set([X(fr[i][0]),h,Z(p)],k*3);
+      col.set(side[k]===0||v<=0?cFloor:mix(side[k]===1?cBid:cAsk,0.15+0.85*t),k*3);
+    }
+    const idx=[];
+    for(let i=0;i<n-1;i++)for(let p=0;p<NP-1;p++){const a=i*NP+p,b=a+NP;idx.push(a,b,a+1,b,b+1,a+1)}
+    const g=new THREE.BufferGeometry();
+    g.setAttribute('position',new THREE.BufferAttribute(pos,3));g.setAttribute('color',new THREE.BufferAttribute(col,3));
+    g.setIndex(idx);g.computeVertexNormals();
+    mesh=new THREE.Mesh(g,new THREE.MeshLambertMaterial({vertexColors:true,side:THREE.DoubleSide}));scene.add(mesh);
+
+    // floor frame, price and time ticks
+    line([[-W/2,0,D/2],[W/2,0,D/2],[W/2,0,-D/2],[-W/2,0,-D/2],[-W/2,0,D/2]],0x3a3a48);
+    for(const p of [0,25,50,75,100]){line([[-W/2,0,Z(p)],[W/2,0,Z(p)]],0xffffff,0.07);label(p+'¢',-W/2-2.2,0.2,Z(p))}
+    for(let s=0;s<=300;s+=60){const d=new Date(m.start_ms+s*1000);label(d.toISOString().slice(11,16),X(s*1000),0.2,D/2+1.2)}
+    label('time (UTC) →',0,0.2,D/2+2.4,0.75,'#8a8996');label('price',-W/2-2.2,0.2,-D/2-1.3,0.75,'#8a8996');
+
+    // midpoint path, drawn just above the surface
+    const mid=[];for(let i=0;i<n;i++){const [t,b,a]=fr[i];if(b!=null&&a!=null){const mp=(b+a)/2,pi=Math.min(100,Math.max(0,Math.round(mp)));mid.push([X(t),hgt(q[i*NP+pi],cap)+0.08,Z(mp)])}else if(mid.length){line(mid.splice(0),0xffffff,0.9)}}
+    if(mid.length)line(mid,0xffffff,0.9);
+
+    // BTC on the back wall
+    const bt=fr.filter(f=>f[3]!=null),lo=Math.min(...bt.map(f=>f[3])),hi=Math.max(...bt.map(f=>f[3]));
+    line([[-W/2,0,-D/2],[-W/2,H+1,-D/2],[W/2,H+1,-D/2],[W/2,0,-D/2]],0x2a2a35);
+    line(bt.map(f=>[X(f[0]),0.5+(H)*(f[3]-lo)/(hi-lo||1),-D/2-0.01]),0x7aa2ff);
+    label('$'+hi.toFixed(0),W/2+2.6,H+0.5,-D/2,0.8,'#7aa2ff');label('$'+lo.toFixed(0),W/2+2.6,0.5,-D/2,0.8,'#7aa2ff');
+
+    // shock marker
+    const tx=X(m.trigger_ms);line([[tx,0,D/2],[tx,0,-D/2],[tx,H+1,-D/2]],0xff4d6d,0.8);
+
+    // cursor plane
+    cursor=new THREE.Mesh(new THREE.PlaneGeometry(D,H+1),new THREE.MeshBasicMaterial({color:0xffffff,transparent:true,opacity:0.05,side:THREE.DoubleSide,depthWrite:false}));
+    cursor.rotation.y=Math.PI/2;cursor.position.y=(H+1)/2;scene.add(cursor);lines.push(cursor);
+  }
+
+  function view(v){
+    const [x,y,z]={persp:[4,20,35],top:[0,46,0.01],side:[0,5,36],front:[-44,7,0]}[v];
+    cam.position.set(x,y,z);ctl.target.set(0,v==='top'?0:1,0);ctl.update();render();
+  }
+  function resize(){
+    const w=stage.clientWidth,h=stage.clientHeight;
+    renderer.setSize(w,h,false);
+    cam.aspect=w/h;
+    cam.fov=2*Math.atan(Math.tan(Math.PI/9)*Math.max(1,1.6/cam.aspect))*180/Math.PI;
+    cam.updateProjectionMatrix();render();
+  }
+  function move(yaw,tilt,zoom){
+    const sphere=new THREE.Spherical().setFromVector3(cam.position.clone().sub(ctl.target));
+    sphere.theta+=yaw;sphere.phi-=tilt;sphere.radius*=zoom;
+    cam.position.setFromSpherical(sphere.makeSafe()).add(ctl.target);ctl.update();
+  }
+  return {canvas,build,resize,view,move,inspect(t){cursor.position.x=X(t);render()}};
+}
+
+const fmt=v=>v==null?'—':Math.round(v).toLocaleString('en-US');
+function bars(el,arr,color,cap){
+  el.textContent='';
+  for(let j=0;j<10;j++){const s=document.createElement('span'),v=arr?arr[j]||0:0;
+    s.style.height=(arr?Math.max(2,100*hgt(v,cap)/H):0)+'%';s.style.background=color;s.title=`${j}–${j+1}¢ · ${fmt(v)} shares`;el.append(s)}
+}
+function inspect(i){
+  const m=M[mi],f=m.frames[Math.min(i,m.frames.length-1)];if(!f)return;
+  plot.inspect(f[0]);
+  $('tl').textContent=new Date(m.start_ms+f[0]).toISOString().slice(11,23)+' UTC';
+  $('t').setAttribute('aria-valuetext',$('tl').textContent);
+  $('rba').textContent=`${f[1]==null?'—':f[1]+'¢'} / ${f[2]==null?'—':f[2]+'¢'}`;
+  $('rmid').textContent=f[1]!=null&&f[2]!=null?((f[1]+f[2])/2).toFixed(1)+'¢':'one-sided';
+  $('rbtc').textContent=f[3]==null?'—':'$'+f[3].toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
+  const sum=a=>a?a.reduce((x,y)=>x+(y||0),0):null;
+  const bid=f[1]==null?null:f[4],ask=f[2]==null?null:f[5];
+  $('rsum').textContent=`${fmt(sum(bid))} / ${fmt(sum(ask))}`;
+  bars($('lb'),bid,'var(--bid)',G.cap);bars($('la'),ask,'var(--ask)',G.cap);
+}
+
+// Orthographic projection for browsers without WebGL. Cache the terrain while scrubbing.
+function makeCanvas(){
+  const canvas=document.createElement('canvas'),layer=document.createElement('canvas');
+  const ctx=canvas.getContext('2d'),g=layer.getContext('2d');
+  let yaw=.23,tilt=.58,zoom=1,w,h,project,t=0,scheduled=false;
+  function trace(c,pts,color,width=1){
+    c.beginPath();
+    for(const p of pts)c.lineTo(...p);
+    c.strokeStyle=color;c.lineWidth=width;c.stroke();
+  }
+  function paint(){
+    scheduled=false;
+    const m=M[mi],fr=m.frames,{n,q,side,cap}=G;
+    const a=Math.cos(yaw),b=Math.sin(yaw),s=Math.sin(tilt),c=Math.cos(tilt);
+    const u=zoom*Math.min((w-72)/(W*Math.abs(a)+D*Math.abs(b)),(h-136)/(s*(D*Math.abs(a)+W*Math.abs(b))+7*c));
+    project=(x,y,z)=>[w/2+u*(a*x-b*z),h/2+u*(s*(a*z+b*x)-c*(y-3.5))];
+    g.clearRect(0,0,w,h);
+    g.font='12px Arial';g.fillStyle='#b3b3b9';g.textAlign='center';
+    for(let p=0;p<=100;p+=25){
+      const l=project(-15,0,Z(p)),r=project(15,0,Z(p));
+      trace(g,[l,r],'#424247');
+      if(Math.hypot(b,a*s)>.24)g.fillText(p+'¢',l[0]-19*a,l[1]-19*b*s);
+    }
+    for(let i=0;i<=300;i+=60){
+      const x=X(i*1000);
+      trace(g,[project(x,0,10),project(x,0,-10)],'#37373b');
+      const [x1,y1]=project(x,0,10);
+      if(Math.hypot(a,b*s)>.4)g.fillText(new Date(m.start_ms+i*1000).toISOString().slice(11,16),x1-16*b,y1+16*a);
+    }
+    const prices=fr.map(f=>f[3]).filter(v=>v!=null),lo=Math.min(...prices),hi=Math.max(...prices);
+    trace(g,fr.filter(f=>f[3]!=null).map(f=>project(X(f[0]),.5+H*(f[3]-lo)/(hi-lo||1),-10)),'#92b4d6',1.5);
+    const colors=[cBid,cAsk].map(pair=>Array.from({length:51},(_,i)=>
+      'rgb('+mix(pair,.15+.85*i/50).map(v=>Math.round(v*255)).join(',')+')'));
+    const bar=Math.max(1,u*(W/n*Math.abs(a)+D/100*Math.abs(b)));
+    for(let j=0;j<NP;j++){
+      const p=a>=0?100-j:j,z=Z(p);
+      for(let k=0;k<n;k++){
+        const i=b>=0?k:n-1-k,idx=i*NP+p;
+        if(!q[idx])continue;
+        const height=hgt(q[idx],cap),[x,y]=project(X(fr[i][0]),height,z);
+        g.fillStyle=colors[side[idx]-1][Math.round(50*height/H)];
+        g.fillRect(x-bar/2,y,bar+.4,u*(height*c+.2*s)+.5);
+      }
+    }
+    let mid=[];
+    for(const [ms,bid,ask] of fr){
+      if(bid!=null&&ask!=null)mid.push(project(X(ms),0,Z((bid+ask)/2)));
+      else if(mid.length){trace(g,mid,'#ffffffdc');mid=[]}
+    }
+    trace(g,mid,'#ffffffdc');
+    const x=X(m.trigger_ms);
+    trace(g,[project(x,0,10),project(x,0,-10),project(x,7,-10)],'#ff4d6d',1.6);
+    inspect(t);
+  }
+  function request(){if(!scheduled){scheduled=true;requestAnimationFrame(paint)}}
+  function inspect(ms){
+    t=ms;if(!project)return;
+    ctx.clearRect(0,0,w,h);ctx.drawImage(layer,0,0,w,h);
+    const x=X(t);
+    trace(ctx,[project(x,0,10),project(x,7,10),project(x,7,-10),project(x,0,-10)],'#ffffff9a');
+  }
+  function resize(){
+    const d=Math.min(devicePixelRatio||1,2);
+    w=stage.clientWidth;h=stage.clientHeight;
+    layer.width=canvas.width=w*d;layer.height=canvas.height=h*d;
+    for(const c of [ctx,g])c.setTransform(d,0,0,d,0,0);
+    request();
+  }
+  function view(v){
+    [yaw,tilt]={persp:[.23,.58],top:[0,Math.PI/2],side:[0,.14],front:[-Math.PI/2,.16]}[v];
+    zoom=1;request();
+  }
+  function move(dx,dy,factor){
+    yaw+=dx;tilt=Math.max(.06,Math.min(Math.PI/2,tilt+dy));
+    zoom=Math.max(.6,Math.min(4,zoom/factor));request();
+  }
+  const touches=new Map();
+  const distance=()=>{const [a,b]=touches.values();return Math.hypot(a.clientX-b.clientX,a.clientY-b.clientY)};
+  canvas.onpointerdown=e=>{canvas.setPointerCapture(e.pointerId);touches.set(e.pointerId,e)};
+  canvas.onpointermove=e=>{
+    const p=touches.get(e.pointerId);if(!p)return;
+    const d=touches.size===2?distance():0;
+    touches.set(e.pointerId,e);
+    if(d)move(0,0,d/(distance()||1));
+    else move((p.clientX-e.clientX)*.008,(e.clientY-p.clientY)*.008,1);
+  };
+  canvas.onlostpointercapture=e=>touches.delete(e.pointerId);
+  canvas.onwheel=e=>{e.preventDefault();move(0,0,Math.exp(e.deltaY*.001))};
+  return {canvas,build:request,resize,view,move,inspect};
+}
+
+function seg(id,fn){
+  $(id).addEventListener('click',e=>{
+    const b=e.target.closest('button');if(!b)return;
+    for(const o of $(id).children)o.setAttribute('aria-pressed',o===b);
+    fn(b.dataset.v);
+  });
+}
+function build(){
+  const m=M[mi];
+  G=grid(m);
+  $('back').href='index.html#replay/'+mi+'/'+mode;
+  $('t').max=G.n-1;
+  $('note').textContent=m.note+' Height shows resting shares per 1¢ band. The floor shows time in UTC and the Up price.';
+  plot.build(m);inspect(+$('t').value);
+}
+function selectMarket(i){
+  mi=i;$('t').value=Math.round(M[mi].trigger_ms/250);build();
+}
+let plot;
+if(!M?.length)load.textContent='Open the complete study folder to load the order book.';
+else{
+  try{plot=makeWebGL()}catch{plot=null}
+  plot??=makeCanvas();
+  const canvas=plot.canvas;
+  canvas.addEventListener('webglcontextlost',()=>{
+    plot=makeCanvas();
+    canvas.replaceWith(plot.canvas);
+    configureCanvas(plot.canvas);
+    plot.resize();
+    inspect(+$('t').value);
+  },{once:true});
+  function configureCanvas(canvas){
+    canvas.tabIndex=0;
+    canvas.setAttribute('aria-label','3D order book depth by time and Up price');
+    canvas.setAttribute('aria-describedby','note hint');
+    canvas.onkeydown=e=>{
+      const delta={ArrowLeft:[-.12,0,1],ArrowRight:[.12,0,1],ArrowUp:[0,.1,1],ArrowDown:[0,-.1,1],'+':[0,0,.9],'=':[0,0,.9],'-':[0,0,1.1]};
+      if(!Object.hasOwn(delta,e.key))return;
+      e.preventDefault();plot.move(...delta[e.key]);
+    };
+  }
+  configureCanvas(canvas);
+  stage.prepend(canvas);
+  M.forEach((m,i)=>{
+    const button=document.createElement('button');
+    button.textContent=m.label;button.dataset.v=i;
+    button.setAttribute('aria-pressed',i===mi);$('mk').append(button);
+  });
+  seg('mk',v=>selectMarket(+v));seg('sc',v=>{scale=v;build()});seg('vw',v=>plot.view(v));
+  $('t').addEventListener('input',e=>inspect(+e.target.value));
+  selectMarket(mi);plot.view('persp');plot.resize();load.remove();
+  new ResizeObserver(()=>plot.resize()).observe(stage);
+}
+</script>
+</body>
+</html>
